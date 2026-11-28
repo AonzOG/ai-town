@@ -548,6 +548,9 @@ function Get-InstanceRecord {
 function Save-InstanceRecord {
     param($Config)
     if (-not $Config) { throw 'Missing instance configuration.' }
+    if (-not $Config.InstanceId -or $Config.InstanceId -notmatch '^[A-Za-z0-9-]+$') {
+        throw 'The instance id is invalid.'
+    }
     if (-not (Test-Path -LiteralPath $script:RegistryRoot)) {
         New-Item -Path $script:RegistryRoot -Force | Out-Null
     }
@@ -939,6 +942,7 @@ function Get-ProcessesUsingPath {
             $cmd = [string]$proc.CommandLine
             if (-not $cmd) { continue }
             $lower = $cmd.ToLowerInvariant()
+            if ($lower -match 'sandbox-windows-acl|subprocess-local') { continue }
             foreach ($needle in $needles) {
                 if ($lower.Contains($needle)) {
                     $matches.Add($proc) | Out-Null
@@ -2377,11 +2381,13 @@ function Write-EngineCopy {
     $engineDir = Join-Path $InstallDir 'engine'
     New-DirectorySafe $engineDir
     $target = Join-Path $engineDir 'installer.ps1'
-    if ($PSCommandPath) {
+    if ($PSCommandPath -and (Test-Path -LiteralPath $PSCommandPath)) {
         $source = Get-NormalizedPath $PSCommandPath
         if ((Get-PathKey $source) -ne (Get-PathKey $target)) {
             Copy-Item -LiteralPath $source -Destination $target -Force -ErrorAction Stop
         }
+    } elseif (-not (Test-Path -LiteralPath $target)) {
+        Write-Log 'The installer engine copy is missing and the source script is unavailable.' 'WARN'
     }
 }
 
@@ -3950,7 +3956,9 @@ function Build-UiPage2 {
         } elseif ($entry.Box -eq 'AppData') {
             $browse.Add_Click({
                 $initial = $this.Tag.Text
-                $selected = Select-UiFolder -Description 'Choose the AppData folder for this instance' -Initial $initial -Root 'LocalApplicationData'
+                $root = 'LocalApplicationData'
+                if (Test-OneDrivePath $env:LOCALAPPDATA) { $root = 'MyComputer' }
+                $selected = Select-UiFolder -Description 'Choose the AppData folder for this instance' -Initial $initial -Root $root
                 if ($selected) { $this.Tag.Text = $selected }
             })
         } else {
