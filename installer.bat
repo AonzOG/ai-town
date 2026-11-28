@@ -4286,6 +4286,16 @@ if ($UiTest) {
     exit $code
 }
 
+if ($env:AITOWN_BOOTSTRAP_SMOKE -eq '1') {
+    $smokeCode = 1
+    try { $smokeCode = Show-Wizard -SmokeTest } catch {
+        Write-Host ('Bootstrap smoke test error: ' + $_.Exception.Message)
+        $smokeCode = 1
+    }
+    $global:ATF_EXIT_CODE = $smokeCode
+    return
+}
+
 $exitCode = 0
 try {
     $exitCode = Show-Wizard
