@@ -1084,25 +1084,62 @@ function Get-NormalizedConfig {
 
 function Test-WritableLocation {
     param([string]$Path)
-    $probe = ''
-    try {
-        $existing = Get-ExistingAncestor $Path
-        if (-not $existing) {
-            Write-Log ('The write test could not find an existing parent for ' + $Path) 'WARN'
+    $full = Get-NormalizedPath $Path
+    if (-not $full) { return $false }
+
+    if (Test-Path -LiteralPath $full) {
+        if (-not (Test-Path -LiteralPath $full -PathType Container)) {
+            Write-Log ('The write test target is a file, not a folder: ' + $full) 'WARN'
             return $false
         }
-        $probe = Join-Path $existing ('aitown-write-test-' + [Guid]::NewGuid().ToString('N') + '.tmp')
-        [System.IO.File]::WriteAllText($probe, 'test')
+        $probe = Join-Path $full ('aitown-write-test-' + [Guid]::NewGuid().ToString('N') + '.tmp')
         try {
-            Remove-Item -LiteralPath $probe -Force -ErrorAction Stop
+            [System.IO.File]::WriteAllText($probe, 'test')
+            try {
+                Remove-Item -LiteralPath $probe -Force -ErrorAction Stop
+            } catch {
+                Write-Log ('The write test file could not be removed, but the folder is writable: ' + $probe) 'WARN'
+            }
+            return $true
         } catch {
-            Write-Log ('The write test file could not be removed, but the folder is writable: ' + $probe) 'WARN'
+            Write-Log ('The write test failed for ' + $full + ': ' + $_.Exception.ToString()) 'WARN'
+            return $false
         }
-        return $true
-    } catch {
-        Write-Log ('The write test failed for ' + $Path + ': ' + $_.Exception.ToString()) 'WARN'
+    }
+
+    $existing = Get-ExistingAncestor $full
+    if (-not $existing) {
+        Write-Log ('The write test could not find an existing parent for ' + $full) 'WARN'
         return $false
     }
+    if (-not (Test-Path -LiteralPath $existing -PathType Container)) {
+        Write-Log ('The write test parent is not a folder: ' + $existing) 'WARN'
+        return $false
+    }
+    if ($full.Length -le $existing.Length) { return $false }
+    $relative = $full.Substring($existing.Length).TrimStart('\')
+    $segments = @($relative -split '\\' | Where-Object { $_ })
+    if ($segments.Count -eq 0) { return $false }
+
+    $probeDir = $existing
+    foreach ($segment in $segments) {
+        $probeDir = Join-Path $probeDir $segment
+        if (Test-Path -LiteralPath $probeDir) { continue }
+        try {
+            New-Item -ItemType Directory -Path $probeDir -ErrorAction Stop | Out-Null
+            Write-Log ('The write test created a folder successfully: ' + $probeDir)
+        } catch {
+            Write-Log ('The write test could not create folder ' + $probeDir + ': ' + $_.Exception.Message) 'WARN'
+            return $false
+        }
+        try {
+            Remove-Item -LiteralPath $probeDir -Force -ErrorAction Stop
+        } catch {
+            Write-Log ('The folder was created successfully but cleanup was blocked: ' + $probeDir) 'WARN'
+        }
+        return $true
+    }
+    return $false
 }
 
 function Test-PathCharacters {
@@ -1215,7 +1252,7 @@ function Test-InstallConfiguration {
             Add-ValidationError $errors ("The install drive has only " + (Format-ByteSize $free) + ' free. At least ' + (Format-ByteSize $script:MinFreeDiskBytes) + ' is required.')
         }
         if (-not (Test-WritableLocation $cfg.InstallDir)) {
-            Add-ValidationError $errors 'The install directory is not writable. Choose another folder.'
+            Add-ValidationError $errors ('The install directory is not writable. Choose a folder you own, for example ' + (Join-Path $env:USERPROFILE 'ai-town') + '.')
         }
     }
 
@@ -1258,7 +1295,7 @@ function Test-InstallConfiguration {
         Add-ValidationError $errors 'App Home belongs to a different AI Town instance. Choose a different App Home.'
     }
     if ($cfg.AppHome -and -not (Test-WritableLocation $cfg.AppHome)) {
-        Add-ValidationError $errors 'App Home is not writable. Choose another folder.'
+        Add-ValidationError $errors 'App Home is not writable. Choose a folder under your user profile.'
     }
 
     $dataErrors = Test-SafeTargetPath -Path $cfg.AppData -Label 'AppData folder' -MaxLength 120 -AllowMissing
@@ -1280,7 +1317,7 @@ function Test-InstallConfiguration {
         Add-ValidationError $errors 'AppData belongs to a different AI Town instance. Choose a different AppData folder.'
     }
     if ($cfg.AppData -and -not (Test-WritableLocation $cfg.AppData)) {
-        Add-ValidationError $errors 'AppData is not writable. Choose another folder.'
+        Add-ValidationError $errors 'AppData is not writable. Choose a folder under AppData\Local.'
     }
 
     if ($Action -ne 'Uninstall') {
