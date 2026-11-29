@@ -747,8 +747,9 @@ function Invoke-Download {
             throw ("HTTP " + [int]$response.StatusCode + " " + $response.ReasonPhrase + " for " + $Url)
         }
         $total = $null
-        if ($response.Content.Headers.ContentLength.HasValue) {
-            $total = [long]$response.Content.Headers.ContentLength.Value
+        $contentLength = $response.Content.Headers.ContentLength
+        if ($null -ne $contentLength) {
+            try { $total = [long]$contentLength } catch { $total = $null }
         }
         $inputStream = $response.Content.ReadAsStreamAsync().GetAwaiter().GetResult()
         $outputStream = [System.IO.File]::Create($Destination)
